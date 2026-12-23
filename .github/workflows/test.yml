@@ -1,0 +1,14 @@
+# Tests of the starter itself (stub agents, no accounts needed). The CI of your project is template/.github.
+name: test
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tests/run.sh

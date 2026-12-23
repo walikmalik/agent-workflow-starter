@@ -1,0 +1,19 @@
+# The project gate on pull requests. The agent loop itself never runs here.
+name: ci
+on:
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  gate:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # TOOLCHAIN: /bootstrap adds the setup step and dependency install of your stack here
+      - run: bash tools/gate.sh --all

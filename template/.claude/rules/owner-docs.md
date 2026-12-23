@@ -1,0 +1,11 @@
+---
+paths:
+  - "docs/JOURNAL.md"
+  - "docs/DECISIONS_NEEDED.md"
+  - "docs/OPEN_QUESTIONS.md"
+  - "docs/reviews/**"
+---
+- Reader: the owner, who sets the direction and tries the product; not a code reviewer. Plain English, short sentences.
+- Name only what the user can see and reach: the label on screen, the command, the endpoint. No module names, no internal codes.
+- Every "works" is backed by a test, a user-test report or a capture. What does not work yet is said as plainly as what does.
+- A question has context (2–4 lines), 2–3 options that really differ, and a recommendation with a reason. Keep the marker `**Answer:**` unchanged: the loop looks for it.

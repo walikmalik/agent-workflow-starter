@@ -1,0 +1,6 @@
+# agent workflow: LF everywhere, bash scripts break on CRLF
+* text=auto eol=lf
+# parallel lanes both append here: keep both sides on merge
+docs/STATUS.md merge=union
+docs/JOURNAL.md merge=union
+docs/decisions/MINOR.md merge=union

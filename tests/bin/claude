@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# stub: behaviour comes from a "STUB: x y z" line of the task (one word per attempt)
+[ "${1:-}" = auth ] && { echo '{"loggedIn": true}'; exit 0; }
+p=""; m=""; while [ $# -gt 0 ]; do case $1 in -p) p=$2; shift;; --model) m=$2; shift;; esac; shift; done
+p=${p/#\/\//\/}; echo "$m | ${p%%$'\n'*}" >> "$STUBLOG"
+out() { echo "{\"type\":\"result\",\"is_error\":${2:-false},\"num_turns\":5,\"session_id\":\"abc-1\",\"result\":\"$1\",\"usage\":{\"input_tokens\":1000,\"cache_creation_input_tokens\":2000,\"cache_read_input_tokens\":30000,\"output_tokens\":4000},\"permission_denials\":[]}"; }
+fin() { git mv "tasks/todo/$1" tasks/done/; echo "- ${1%%-a*} 2026-01-01: x" >> docs/STATUS.md; git add -A; git commit -qm "$1 done"; }
+case $p in
+/next-task*) f=${p#/next-task }; id=$(echo $f | grep -oE '^M[0-9]+-[0-9]+'); c=$STUBDIR/$id; k=$(( $(cat $c 2>/dev/null || echo 0)+1 )); echo $k > $c
+  w=$(sed -n 's/^STUB: //p' "tasks/todo/$f" | cut -d' ' -f$k); mkdir -p src
+  case ${w:-ok} in
+   ok) echo ok > src/$id; rm -f src/bad; fin $f; out done;;
+   bad) echo x > src/bad; fin $f; out done;;
+   partial) echo p$k >> src/$id.part; out "not finished";;
+   block) printf '\n## Blocked\nq?\n' >> tasks/todo/$f; git mv tasks/todo/$f tasks/blocked/; git add -A; git commit -qm blk; out blocked;;
+   limit) out "You've hit your 5-hour limit" true;;
+   slow) echo wip > src/$id.wip; sleep 60;;
+  esac;;
+"The full gate"*) [ -n "${STUB_NOFIX:-}" ] || rm -f src/bad; git add -A; git commit -qm fix; out fixed;;
+/triage*) for f in tasks/blocked/M*.md; do [ -e "$f" ] && ! grep -q ^Escalated "$f" && { if grep -q ESC "$f"; then echo "Escalated: D1" >> $f; printf '\n## D1 · t\n**Answer:**\n' >> docs/DECISIONS_NEEDED.md; else sed -i 's/## Blocked/## Blocked (resolved)/' $f; git mv $f tasks/todo/; fi; }; done
+  if grep -q '^\*\*Answer:\*\* yes' docs/DECISIONS_NEEDED.md; then sed -i '/^## D1/,$d' docs/DECISIONS_NEEDED.md; for f in tasks/blocked/M*.md; do sed -i '/^Escalated/d' $f; git mv $f tasks/todo/; done; fi
+  git add -A; git commit -qm triage; out ok;;
+/plan*) k=$(( $(cat $STUBDIR/plan 2>/dev/null || echo 0)+1 )); echo $k > $STUBDIR/plan
+  if [ $k = 1 ]; then printf -- '---\nid: M1-090\ntitle: planned\nsize: S\ndepends: []\nscope: [src/z]\n---\n' > tasks/todo/M1-090-a.md; else sed -i 's/^## Planning/## Planning\n- M1 fully planned 2026-01-01/' docs/STATUS.md; fi; out ok;;
+/milestone*) printf '# First\nx\n' > docs/reviews/M1.md; sed -i 's/\*\*M1\*\*/**M2**/' docs/STATUS.md; out ok;;
+*) for f in $(git diff --name-only --diff-filter=U); do sed -i '/^<<<<<<<\|^=======\|^>>>>>>>/d' $f; done; out merged;;
+esac

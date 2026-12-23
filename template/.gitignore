@@ -1,0 +1,14 @@
+# agent workflow
+logs/
+STOP
+STOP_*
+CLAUDE.local.md
+.claude/settings.local.json
+.claude/worktrees/
+/user/
+# secrets never enter the repo (the loop commits with `git add -A`)
+.env
+.env.*
+!.env.example
+*.pem
+*.key

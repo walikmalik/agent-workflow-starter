@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+[ "$1" = login ] && exit ${CODEX_LOGGED_OUT:-0}
+while [ $# -gt 0 ]; do case $1 in -C) cd "$2"; shift;; -o) o=$2; shift;; esac; shift; done
+p=$(cat); echo "sandbox: workspace-write [workdir]"; echo "codex | $(echo "$p" | grep -oE 'tasks/todo/\S+' | head -1)" >> "$STUBLOG"
+f=$(echo "$p" | grep -oE 'tasks/todo/M\S+' | head -1); b=${f##*/}; id=$(echo $b | grep -oE '^M[0-9]+-[0-9]+')
+mkdir -p src; sleep 2
+if [ -z "$f" ]; then rm -f src/bad; elif grep -q CXFAIL $f; then echo junk > src/$id.junk; else echo cx > src/$id; mv $f tasks/done/; echo "- $id 2026-01-01: x [gpt]" >> docs/STATUS.md; fi
+echo "tokens used"; echo "12,345"
