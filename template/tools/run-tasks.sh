@@ -113,7 +113,7 @@ merge_lanes() {
   for ref in $(git for-each-ref --format='%(refname)' 'refs/lanes/*-ready'); do
     git merge-base --is-ancestor "$ref" HEAD && continue
     lane=${ref#refs/lanes/}; lane=${lane%-ready}; sha=$(git rev-parse --short "$ref")
-    if git merge -q --no-edit -m "lane $lane: $(git log -1 --format=%s "$ref")" "$ref" >/dev/null 2>&1; then
+    if git merge -q --no-ff --no-edit -m "lane $lane: $(git log -1 --format=%s "$ref")" "$ref" >/dev/null 2>&1; then
       say "MERGE $lane: $(git log -1 --format=%s "$ref")"; continue
     fi
     files=$(git diff --name-only --diff-filter=U); [ -e "$STATE/conflict-$sha" ] && files=""
