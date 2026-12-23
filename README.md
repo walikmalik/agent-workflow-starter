@@ -208,3 +208,7 @@ install.sh       copies template/ into your project
 template/        the workflow: CLAUDE.md, AGENTS.md, .claude/, docs/, tasks/, tools/, CI
 tests/run.sh     tests of the scripts with stub agents; needs no accounts
 ```
+
+## License
+
+[MIT](LICENSE)
