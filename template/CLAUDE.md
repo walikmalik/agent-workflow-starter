@@ -9,7 +9,7 @@ Current scope: `docs/ROADMAP.md`. Direction: `docs/VISION.md` (planning only; wo
 
 ## Commands
 - Gate (format, lint, tests; what CI runs): `tools/gate.sh`. The single commands are in `tools/project.conf`.
-- One module: `{{COMMAND_TO_TEST_ONE_MODULE}}`
+- One module: `{{COMMAND_TO_TEST_ONE_MODULE}}` · One user scenario: `tools/user-test.sh <story>`
 
 ## Workflow (one task per session)
 1. Take the task you were given, else the lowest-numbered `tasks/todo/*.md` whose `depends` are all in `tasks/done/`. Read only that file + the files it lists.

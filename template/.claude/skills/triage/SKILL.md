@@ -7,7 +7,7 @@ You never edit code; you edit task files and `docs/`. Keep every write terse.
 ## A. Blocked tasks
 For each `tasks/blocked/*.md` without a line starting `Escalated: D`:
 1. Read the task, then only what you need to decide: the module's `API.md`, a Grep of the module, the ADR it touches.
-2. **Technical -> resolve it yourself** (default when in doubt and a reasonable engineer could decide from code + docs): naming, signature or spec clashes, missing scope, missing numeric detail a public reference settles, a cross-module API change (write a ≤ 10-line ADR). Two unfinished sessions: split the task, sharpen it, or set `model: opus`.
+2. **Technical -> resolve it yourself** (default when in doubt and a reasonable engineer could decide from code + docs): naming, signature or spec clashes, missing scope, missing numeric detail a public reference settles, a cross-module API change (write a ≤ 10-line ADR). Two unfinished sessions: split the task (the new part gets the next free number or a letter, `M1-033b`), sharpen it, or set `model: opus`.
    Fix the spec, keep the tests honest, rename the heading to `## Blocked (resolved)`, add `- <date> triage: <decision>`, append `<date> · <id> · <question> -> <decision>` to `docs/decisions/MINOR.md`, `git mv` the file to `tasks/todo/`.
    The same question resolved twice already: your fix is not working; escalate it as a process problem.
 3. **Design -> escalate** only when the answer changes what the user experiences or the direction of the project: product rules, scope, naming the user sees, a new external service, cost or schedule trade-offs, contradicting an earlier owner answer.

@@ -15,6 +15,7 @@ if ! command -v "$C" >/dev/null; then err "claude CLI not on PATH"
 elif "$C" auth status 2>/dev/null | grep -E '"loggedIn": *false' >/dev/null; then err "claude CLI is not logged in: claude auth login"
 else ok "claude CLI"; fi
 if codex_ready; then ok "codex logged in: GPT lane available"; else note "codex not installed or not logged in: Claude does everything (optional: codex login)"; fi
+command -v node >/dev/null && ok "node: tools/meter.mjs can measure tokens and time" || note "node not found: only needed for tools/meter.mjs"
 command -v gh >/dev/null && ok "gh" || note "gh not found: only needed with PUSH=1"
 left=$(grep -rlF '{{' CLAUDE.md docs/VISION.md docs/ROADMAP.md docs/ARCHITECTURE.md docs/GLOSSARY.md tools/project.conf .claude/agents 2>/dev/null | grep -v '\.starter$' | tr '\n' ' ')
 [ -z "$left" ] && ok "no placeholders left" || err "placeholders {{…}} left in: $left(run /bootstrap in claude)"

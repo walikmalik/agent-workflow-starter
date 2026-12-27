@@ -8,7 +8,7 @@ It is distilled from a workflow that was tuned on a real project over many tasks
 
 ## Quick start
 
-You need `git`, `bash` (on Windows: Git Bash) and the [Claude Code](https://code.claude.com/docs) CLI, logged in. Optional: `codex` for the GPT lane, `gh` for pull requests.
+You need `git`, `bash` (on Windows: Git Bash) and the [Claude Code](https://code.claude.com/docs) CLI, logged in. Optional: `codex` for the GPT lane, `gh` for pull requests, `node` 18+ for the token and time meter.
 
 ```bash
 # 1. install into your project (new or existing; existing files are never overwritten)
@@ -133,7 +133,8 @@ The loop (`tools/run-tasks.sh`) is a shell script and costs no tokens. It picks 
 | `visual-reviewer` | Sonnet | judges screenshots | images are expensive to carry through a session |
 | `user-tester` | Opus | plays the scenario, never sees the code | catches "all tests green, product unusable" |
 | `brief-checker` | Opus | checks texts written for you | no claims without evidence |
-| GPT lane (`tools/run-codex.sh`) | Codex | parallel tasks on the ChatGPT quota | more throughput, separate limit |
+| GPT lane (`tools/run-lane.sh gpt`) | Codex | parallel tasks on the ChatGPT quota | more throughput, separate limit |
+| more Claude lanes (`tools/run-lane.sh claude2`) | by task size | parallel tasks in their own worktrees | more throughput, same plan limit |
 
 ### Where the tokens are saved
 
@@ -145,6 +146,7 @@ The loop (`tools/run-tasks.sh`) is a shell script and costs no tokens. It picks 
 | Each task lists the few files to read | `read:` in the task |
 | Model, effort and turn limit follow the task size; a failed session moves one model up | `tools/models.conf` |
 | Long output and images stay in subagents | `.claude/agents/` |
+| User scenarios are played by scripts without an agent; one session judges several finished stories | `tools/user-test.sh`, `judge-stories` |
 | Quick check of the edited file at once, the full gate once per task | `.claude/hooks/`, `tools/gate.sh` |
 | Answered questions leave the open files | `docs/archive/` |
 | Unused MCP servers are not loaded into worker sessions | `--strict-mcp-config` in the loop |
@@ -164,6 +166,46 @@ Nothing else: the running loop notices the login between two tasks and starts th
 - Dependencies that live in the project directory (`node_modules`, `.venv`) need `LANE_SETUP_CMD` in `tools/project.conf`.
 - `tools/lanes.sh stop gpt` turns it off, `detach gpt` also removes the worktree. What each lane takes is set in `tools/lanes.conf`; another `gpt` line there is another lane.
 
+## More Claude agents at a time (optional)
+
+Uncomment `claude2` (and `claude3`) in `tools/lanes.conf`; the running loop starts them within a minute. Each works in its own worktree `../<project>-claude2` like the GPT lane. They finish sooner, they do not save tokens: all of them share your plan limit.
+
+- With two or more, run `tools/lanes.sh stop claude`: the main checkout then only plans, merges and judges, so finished work is integrated at once.
+- Every lane has its own build output. `MIN_FREE_GB` and `LANE_CLEAN_CMD` in `tools/project.conf` keep the disk from filling up.
+- When two lanes changed the same lines, one Opus session resolves the conflict. It must confirm that both intents survive; otherwise nothing is merged and you get a notification.
+
+## Measuring tokens and time
+
+`tools/meter.mjs` reads the transcripts Claude Code and Codex keep on your machine. It costs no tokens and measures the loop, one interactive session and `claude -p` in the same way: subagents, retries, planning and all lanes included.
+
+```bash
+node tools/meter.mjs show --days 7                   # what the last week cost, by model and purpose
+node tools/meter.mjs start loop-1                    # or measure one piece of work ...
+node tools/meter.mjs stop --gate                     # ... and save it in logs/meter/loop-1.json
+node tools/meter.mjs compare single-1 loop-1
+```
+
+- **Compare the cost, not the token sum.** A cache read is 10 to 40 times cheaper than fresh input, and models differ in price. The cost uses API list prices (`tools/prices.json`) as the common weight; on a subscription it is not your bill.
+- **Time**: start to end, the part in which agents worked, waiting for usage limits, and agent hours (parallel agents add up). The pause between an answer and your next prompt is not counted as work.
+- Codex models have no price until you add one to `tools/prices.json`; their tokens are always shown.
+- Stop a measurement before Claude Code deletes old transcripts (30 days by default). Work in cloud sessions leaves no transcript here and is not seen.
+
+`tools/lanes.sh report` stays the quick view per lane, size and model.
+
+### Benchmark: this workflow against a single agent
+
+1. Prepare one commit with the workflow installed, `/bootstrap` done and the tasks of the test written. Write an acceptance check that neither side sees (a script outside the repository, exit code 0 = good).
+2. Clone that commit once per run, e.g. `bench-single-1`, `bench-loop-1`, so that no run sees another's work.
+3. Single agent: `node tools/meter.mjs start single-1`, then one session that gets all the task files at once ("Do all tasks in tasks/todo in order of their dependencies, in this session, without the loop"), then `stop --gate --check "<acceptance check>"`.
+4. Loop: `start loop-1`, `EXIT_WHEN_IDLE=1 tools/run-tasks.sh`, `stop` with the same options.
+5. Repeat each side at least three times and compare the medians, with paths to the saved files:
+
+```bash
+node tools/meter.mjs compare ../bench-single-1/logs/meter/single-1.json,../bench-single-2/logs/meter/single-2.json ../bench-loop-1/logs/meter/loop-1.json,../bench-loop-2/logs/meter/loop-2.json
+```
+
+What makes it fair: the same tasks and the same start; the same models allowed (the loop picks a smaller model for easy tasks: run the single agent once on Opus and once on Sonnet to see how much of the difference that alone explains); lanes switched to one agent (`GPT_LANE=0`) when tokens are the question; nobody else working in the clones. A run that fails its check is not a saving. The planning of the tasks is part of the price of this workflow: measure `/plan` or `/bootstrap` too and add it.
+
 ## Safety
 
 - Worker sessions run with `dontAsk`: only commands listed in `.claude/settings.json` run, everything else is refused. Agents cannot push, switch branches, use `gh` or `curl`, or edit their own rules.
@@ -176,11 +218,12 @@ Nothing else: the running loop notices the login between two tasks and starts th
 
 | You want | Change |
 |---|---|
+| more or fewer agents at a time | rows in `tools/lanes.conf` |
 | another stack or command | `tools/project.conf` and `allow` in `.claude/settings.json` |
 | cheaper or stronger models | `tools/models.conf` |
 | rules for one part of the code | copy `docs/templates/area-rule.md` to `.claude/rules/<area>.md` |
 | another specialist reviewer | a file in `.claude/agents/`; say in `next-task/SKILL.md` when to call it |
-| a newer version of this starter | run `install.sh` again; changed files arrive as `*.starter` to compare |
+| a newer version of this starter | run `install.sh` again; changed files arrive as `*.starter` to compare; `tools/run-codex.sh` of older versions is now `tools/run-lane.sh`, delete the old file |
 
 Hard-won advice:
 
@@ -198,6 +241,8 @@ Hard-won advice:
 | "uncommitted changes in this checkout" | commit or remove them; the loop would otherwise mix them into its work |
 | "is ready but no active lane may take it" | remove the task's `lane:` or `needs:`, or switch that lane on |
 | "does not pass its review" | read `docs/reviews/M<n>-gate.md`, decide, delete the file, start again |
+| "Work of lane … does not merge" | run the `git merge` it names and resolve the conflict; the other lanes go on |
+| a lane "waits: only … GB free" | free disk space, set `LANE_CLEAN_CMD`, or lower `MIN_FREE_GB` |
 | the GPT lane "got a read-only sandbox" (Windows) | try `GPT_WIN_SANDBOX=elevated`, then `tools/lanes.sh start gpt` |
 | anything else | `logs/loop.log`, `logs/gpt.log` and the session log it names |
 

@@ -16,6 +16,7 @@
       "Bash(git rm *)",
       "Bash(tools/gate.sh)",
       "Bash(tools/gate.sh *)",
+      "Bash(tools/user-test.sh *)",
       "Edit(/src/**)",
       "Edit(/tests/**)",
       "Edit(/docs/**)",
@@ -52,7 +53,7 @@
       "Bash(gh *)",
       "Bash(codex)",
       "Bash(codex *)",
-      "Bash(tools/run-codex.sh*)",
+      "Bash(tools/run-lane.sh*)",
       "Bash(tools/run-tasks.sh*)"
     ]
   },

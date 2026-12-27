@@ -1,4 +1,5 @@
 # Helpers of the scenarios. Each scenario runs in its own temporary directory $T with stub agents.
+export LIMIT=${LIMIT:-150}   # seconds per loop run; raise it on a busy machine
 export PATH="$ROOT/tests/bin:$PATH" NOTIFY=0 POLL=1 IDLE=2 GPT_IDLE=2 STUBLOG=$T/calls STUBDIR=$T/stub
 mkdir -p "$STUBDIR"; : > "$STUBLOG"
 check() { if eval "$2"; then echo "  pass $1"; else echo "  FAIL $1   [$2]"; touch "$T/failed"; fi; }

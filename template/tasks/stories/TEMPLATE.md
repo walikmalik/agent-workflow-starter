@@ -3,7 +3,7 @@ id: S1-00
 title: <what the user can do, ≤ 8 words>
 milestone: M1
 vision: [V1]
-usertest: <path of the script that plays the scenario, or "by hand: how">
+usertest: <path of the script that plays the scenario (tools/user-test.sh), or "by hand: how">
 tasks: [M1-000]
 ---
 ## Why

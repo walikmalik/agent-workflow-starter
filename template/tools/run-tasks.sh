@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Orchestrator: one fresh headless Claude session per task; triage, planning and milestone reviews in
-# between; starts GPT lanes when Codex is logged in and merges their finished work.
+# between; starts the lanes that have their own worktree (tools/lanes.conf) and merges their work.
 # Usage: tools/run-tasks.sh [max_tasks=0]     0 = until stopped. Start it by hand, in its own terminal.
 # Stop:  touch STOP          everything finishes its current task and exits
 #        touch STOP_CLAUDE   only Claude workers pause (triage, planning, merging go on)
-#        touch STOP_GPT      only that GPT lane stops and stays off (tools/lanes.sh start gpt)
+#        touch STOP_GPT      only that lane stops and stays off (tools/lanes.sh start gpt)
 #        Ctrl+C              stops at once; the work is kept as a WIP commit and resumed next time
 # Env:   MODEL= EFFORT=         force them for every worker task (else tools/models.conf)
 #        PUSH=0                 1 = push the milestone branch after every task and open its PR (needs gh)
 #        PAUSE_AT_MILESTONE=1   stop after a milestone review, so the owner can try it; 0 = go on
 #        GPT_LANE=1             0 = never start GPT lanes
+#        USER_TEST_BATCH=3      finished stories that wait for a verdict before one session judges them
+#                               together; 0 = only in the milestone review
 #        GATE_FIX_PASSES=2      how often a session gets a red gate back
 #        TASK_MAX_MIN=120       a longer session is stopped (0 = no limit)
 #        LIMIT_WAIT_MIN=60      usage limit without a stated reset time; LIMIT_MAX_WAITS=8 in a row
@@ -20,9 +22,9 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 MAX=${1:-0}; LANE=loop
-case $MAX in *[!0-9]*) sed -n '2,21p' "$0"; exit 2;; esac
+case $MAX in *[!0-9]*) sed -n '2,23p' "$0"; exit 2;; esac
 . tools/lib.sh
-CLAUDE=${CLAUDE_BIN:-claude}; IDLE=${IDLE:-60}
+IDLE=${IDLE:-60}
 [ "$PWD" = "$(cd "$MAIN" && pwd)" ] || { echo "run it from the main checkout: $MAIN"; exit 1; }
 lane_running claude && { echo "already running (pid $(cat "$STATE/claude.pid"))"; exit 0; }
 [ -e STOP ] && { echo "STOP file present: delete it to run"; exit 0; }
@@ -45,34 +47,17 @@ interrupted() {
 }
 trap cleanup EXIT; trap interrupted INT TERM HUP
 
-# --- one Claude session ---------------------------------------------------------------------------
-# session <log> <model> <effort> <turns> <prompt> [extra args]. Returns 9 on a usage limit.
-session() {
-  local log=$1 m=$2 e=$3 t=$4 p=$5; shift 5
-  # Git Bash rewrites a leading "/" into a Windows path; "//" arrives as "/".
-  case $(uname -s) in MINGW*|MSYS*) case $p in /*) p="/$p";; esac;; esac
-  touch "$STATE/in-session"
-  "$CLAUDE" -p "$p" --model "$m" --effort "$e" --max-turns "$t" --strict-mcp-config \
-    --permission-mode dontAsk --output-format json "$@" > "$log" 2>&1 < /dev/null &
-  child=$!; watch_child "${TASK_MAX_MIN:-120}"
-  rm -f "${STATE:?}/in-session"; usage_claude "$log"
-  if limit_hit "$log"; then return 9; fi; limit_waits=0; return 0
-}
-# Only an error result counts: a task may well talk about rate limits.
-limit_hit() {
-  grep -qE '"is_error": ?false' "$1" && return 1
-  grep -qiE 'usage limit|hit your .*limit|rate.?limit|limit reached|out of extra usage' "$1"
-}
+# --- between sessions -----------------------------------------------------------------------------
 limit_waits=0
 on_limit() {   # sleep until the reset time the CLI states, else LIMIT_WAIT_MIN; 1 = give up
-  local s t=""
+  local s t="" t0; t0=$(now)
   limit_waits=$((limit_waits + 1))
   [ "$limit_waits" -le "${LIMIT_MAX_WAITS:-8}" ] || { notify "Usage limit persists, loop stopped"; return 1; }
   s=$(grep -oE 'resets [A-Za-z0-9:, ]+(am|pm)' "$1" | head -1); s=${s#resets }
   [ -n "$s" ] && t=$(date -d "$(printf '%s' "$s" | tr -d ,)" +%s 2>/dev/null)
   if [ -n "$t" ]; then [ "$t" -gt "$(now)" ] || t=$((t + 86400)); t=$((t + 60)); else t=$(( $(now) + ${LIMIT_WAIT_MIN:-60} * 60 )); fi
   say "LIMIT usage limit: waiting $(( (t - $(now) + 59) / 60 )) min (touch STOP to quit)"
-  while [ "$(now)" -lt "$t" ]; do nap 20; [ -e STOP ] && return 0; done; return 0
+  while [ "$(now)" -lt "$t" ]; do nap 20; [ -e STOP ] && break; done; log_wait "$t0"; return 0
 }
 stamp() { echo "logs/$(date +%Y%m%d-%H%M%S)"; }
 
@@ -109,24 +94,14 @@ owner_edits() {
   notify_once "dirty-$(printf '%s' "$dirty" | git hash-object --stdin)" "Uncommitted changes in the loop's checkout: commit or remove them, the loop waits"; return 1
 }
 merge_lanes() {
-  local ref lane files f sha
+  local ref lane sha
   for ref in $(git for-each-ref --format='%(refname)' 'refs/lanes/*-ready'); do
     git merge-base --is-ancestor "$ref" HEAD && continue
     lane=${ref#refs/lanes/}; lane=${lane%-ready}; sha=$(git rev-parse --short "$ref")
     if git merge -q --no-ff --no-edit -m "lane $lane: $(git log -1 --format=%s "$ref")" "$ref" >/dev/null 2>&1; then
       say "MERGE $lane: $(git log -1 --format=%s "$ref")"; continue
     fi
-    files=$(git diff --name-only --diff-filter=U); [ -e "$STATE/conflict-$sha" ] && files=""
-    for f in $files; do grep -q '^<<<<<<< ' "$f" 2>/dev/null || files=""; done
-    if [ -n "$files" ]; then
-      : > "$STATE/conflict-$sha"; say "merge of $lane conflicts in: $(echo $files) -> one session resolves it"
-      tier @triage
-      session "$(stamp)-merge-$lane.json" "$T_CM" "$T_CE" 30 "A git merge of finished work of lane '$lane' stopped with conflict markers in: $(echo $files). Resolve every conflict in exactly these files so that the intent of both sides is kept and the tests pass. Task files: keep the Progress notes of both sides. Run no git commands; the script commits."
-      [ $? = 9 ] && rm -f "${STATE:?}/conflict-${sha:?}"
-      if ! grep -lE '^(<<<<<<<|>>>>>>>) ' $files >/dev/null 2>&1 && git add -- $files && git commit -q --no-edit >/dev/null 2>&1; then
-        say "MERGE $lane: conflict resolved"; continue
-      fi
-    fi
+    resolve_merge "$ref" && continue
     git merge --abort 2>/dev/null
     notify_once "conflict-$sha" "Work of lane $lane does not merge: run 'git merge $ref' and resolve it; everything else goes on"
   done
@@ -159,7 +134,7 @@ triage() {
   done
   return 0
 }
-lanes_line() { local l r=claude; for l in $(gpt_lanes); do lane_running "$l" && r="$r,$l"; done; echo "$r"; }
+lanes_line() { local l r=claude; for l in $(wt_lanes); do lane_running "$l" && r="$r,$l"; done; echo "$r"; }
 # Queue empty: next batch, or the milestone review once everything is planned.
 plan_or_review() {
   local ms=$1
@@ -178,34 +153,56 @@ plan_or_review() {
   fi
   [ "$(count_tasks todo)" -gt 0 ] || [ -f "docs/reviews/$ms-gate.md" ] || { notify "Review of $ms neither closed it nor wrote fix tasks: see the last logs/*-review.json"; return 1; }
 }
-starts=0; last_start=0; codex_checked=0; codex_said=0
-supervise() {   # start every GPT lane that is on, installed, logged in and not running
-  [ "${GPT_LANE:-1}" = 1 ] && [ "$starts" -lt 3 ] || return 0
-  local l
-  for l in $(gpt_lanes); do
+codex_checked=0; codex_said=0
+supervise() {   # start every worktree lane that is on and not running; GPT lanes need a logged-in Codex
+  local l last k
+  for l in $(wt_lanes); do
     if lane_running "$l" || lane_stopped "$l"; then continue; fi
-    [ $(( $(now) - codex_checked )) -ge 300 ] || continue
-    if ! codex_ready; then
-      codex_checked=$(now)
-      [ "$codex_said" = 1 ] || say "lane $l: Codex not installed or not logged in, Claude does everything ('codex login' adds the lane without a restart)"
-      codex_said=1; continue
+    if [ "$(lane_engine "$l")" = gpt ]; then
+      [ "${GPT_LANE:-1}" = 1 ] && [ $(( $(now) - codex_checked )) -ge 300 ] || continue
+      if ! codex_ready; then
+        codex_checked=$(now)
+        [ "$codex_said" = 1 ] || say "lane $l: Codex not installed or not logged in, Claude does everything ('codex login' adds the lane without a restart)"
+        codex_said=1; continue
+      fi
     fi
-    if [ $(( $(now) - last_start )) -lt 180 ]; then starts=$((starts + 1)); else starts=0; fi
-    [ "$starts" -ge 3 ] && { notify "Lane $l keeps failing right after its start: see logs/$l.out"; return 0; }
-    last_start=$(now); tools/run-codex.sh "$l" >> "logs/$l.out" 2>&1 & lane_pids="$lane_pids $!"
+    last=0; k=0; [ -e "$STATE/$l.starts" ] && read -r last k < "$STATE/$l.starts"
+    if [ $(( $(now) - last )) -ge 3600 ]; then k=0   # an hour after it was given up: try again
+    elif [ "$k" -ge 3 ]; then notify_once "crash-$l-$last" "Lane $l keeps failing right after its start, next try in an hour: see logs/$l.out"; continue
+    elif [ $(( $(now) - last )) -ge 180 ]; then k=0; fi
+    echo "$(now) $((k + 1))" > "$STATE/$l.starts"
+    tools/run-lane.sh "$l" >> "logs/$l.out" 2>&1 & lane_pids="$lane_pids $!"
     say "lane $l started (logs/$l.log)"
   done; return 0
+}
+on_tick() { supervise; }   # also during a long session or gate
+
+# --- finished stories: the scripts run without an agent, one session judges the evidence of all ------
+unjudged() {   # stories whose user-test tasks are all done and that tasks/stories/JUDGED does not list
+  local d s; { for d in todo blocked done; do set -- "tasks/$d"/M*.md; [ -e "$1" ] || continue
+    awk -v d="$d" 'FNR == 1 { st = ""; ut = 0; n = 0 } { sub(/\r$/, "") } /^---[ \t]*$/ { if (++n == 2 && ut && st != "") print d, st; next }
+      n == 1 && /^type:[ \t]*user-test/ { ut = 1 } n == 1 && /^story:/ { st = $2 }' "$@"; done; } |
+    awk '$1 == "done" { f[$2] = 1; next } { open[$2] = 1 } END { for (s in f) if (!(s in open)) print s }' | sort |
+    while read -r s; do [ -r "tasks/stories/$s.md" ] && ! grep -qxF "$s" tasks/stories/JUDGED 2>/dev/null && echo "$s"; done
+}
+judge() {   # 1 = stop the loop
+  local min=${USER_TEST_BATCH:-3} s; [ "$min" -gt 0 ] || return 0
+  s=$(unjudged | head -4 | tr '\n' ' '); set -- $s; [ $# -ge "$min" ] || return 0
+  [ "$(_first "$STATE/judge-tried")" = "$(date +%F) $*" ] && return 0   # one try per batch and day
+  echo "$(date +%F) $*" > "$STATE/judge-tried"
+  tools/user-test.sh "$@" > "$(stamp)-user-tests.txt" 2>&1 < /dev/null & child=$!
+  watch_child 0 "user tests still running" || say "a story script fails, see the last logs/*-user-tests.txt"
+  role judge "/judge-stories $*"
 }
 
 # --- one worker task ------------------------------------------------------------------------------
 work() {   # work <task file>; 1 = stop the loop
-  local task=$1 id log m e tries base rc pass errs sid f t0=$SECONDS t_in=0 t_out=0
+  local task=$1 id log m e tries base rc pass f t0=$SECONDS
   id=$(task_id "$task"); claim "$id" claude || return 0
   [ -e "$STATE/base-$id" ] || git rev-parse HEAD > "$STATE/base-$id"; base=$(cat "$STATE/base-$id")
-  tier "$task"; m=$T_CM; e=$T_CE; tries=$(cat "$STATE/tries-$id" 2>/dev/null || echo 0)
-  [ "$tries" -gt 0 ] && [ -z "${MODEL:-}" ] && { m=$(model_up "$m"); [ "$tries" -gt 1 ] && m=$(model_up "$m"); e=high; }
+  tier "$task"; claude_model "$id"; m=$T_CM; e=$T_CE; tries=$TRIES; sum_reset
   log="$(stamp)-$id"; say "START $id \"$T_TITLE\" size $T_SIZE, $m/$e$([ "$tries" -gt 0 ] && echo ", attempt $((tries + 1))")"
-  session "$log.json" "$m" "$e" "$T_TURNS" "/next-task $task"; rc=$?; t_in=$USE_IN; t_out=$USE_OUT
+  session "$log.json" "$m" "$e" "$T_TURNS" "/next-task $task"; rc=$?; sum_add
   if [ "$rc" = 9 ]; then
     commit_all "WIP $id: usage limit"; record "$id" limit $((SECONDS - t0)) "$m" "$e"; on_limit "$log.json"; return $?
   fi
@@ -213,24 +210,21 @@ work() {   # work <task file>; 1 = stop the loop
   # One full gate per finished task. Red: the same session, which still has the context, fixes it.
   if has_task done "$id"; then
     pass=0
-    until errs=$(tools/gate.sh "$base"); do
+    until run_gate "$base" "$id"; do
       [ "$pass" -lt "${GATE_FIX_PASSES:-2}" ] || {
         f=$(ls tasks/done/"$id"-*.md | head -1); git mv "$f" tasks/todo/
-        printf '\n## Gate red (%s)\nFix this first. STATUS and JOURNAL already have an entry: correct it, do not add another.\n```\n%s\n```\n' "$(date +%F)" "$(printf '%s\n' "$errs" | tail -40)" >> "tasks/todo/${f##*/}"
+        printf '\n## Gate red (%s)\nFix this first. STATUS and JOURNAL already have an entry: correct it, do not add another.\n```\n%s\n```\n' "$(date +%F)" "$(printf '%s\n' "$GATE_OUT" | tail -40)" >> "tasks/todo/${f##*/}"
         commit_all "WIP $id: gate red, back to todo"; break; }
-      sid=$(grep -oE '"session_id": ?"[^"]+' "$log.json" | head -1 | sed 's/.*"//')
-      say "GATE  $id red -> fix pass $((pass + 1))"
-      session "$log-fix$pass.json" "$m" "$e" 80 "The full gate of task $id is red. Fix the cause (never weaken or skip a test), run the failing check, commit, stop. Output:
-$errs" ${sid:+--resume "$sid"}; rc=$?
-      t_in=$((t_in + USE_IN)); t_out=$((t_out + USE_OUT)); commit_all "$id: gate fix"
+      say "GATE  $id red -> fix pass $((pass + 1)): $(printf '%s\n' "$GATE_OUT" | head -1 | cut -c1-120)"
+      fix_session "$id" "$log" "$pass"; rc=$?; commit_all "$id: gate fix"
       if [ "$rc" = 9 ]; then on_limit "$log-fix$pass.json" || return 1; [ -e STOP ] && return 0; else pass=$((pass + 1)); fi
     done
   fi
-  USE_IN=$t_in; USE_OUT=$t_out
+  sum_use
   if has_task done "$id"; then
     rm -f "${STATE:?}/tries-${id:?}" "${STATE:?}/base-${id:?}"; unclaim "$id"
     record "$id" done $((SECONDS - t0)) "$m" "$e"
-    notify "$id done: $T_TITLE ($(( (SECONDS - t0 + 30) / 60 )) min, $((t_in / 1000))k in / $((t_out / 1000))k out)"
+    notify "$id done: $T_TITLE ($(( (SECONDS - t0 + 30) / 60 )) min, $((USE_IN / 1000))k in / $((USE_OUT / 1000))k out)"
   elif has_task blocked "$id"; then
     unclaim "$id"; record "$id" blocked $((SECONDS - t0)) "$m" "$e"; say "BLOCK $id -> triage"
   else
@@ -253,7 +247,7 @@ n=0; idle_said=""
 while [ "$MAX" -eq 0 ] || [ "$n" -lt "$MAX" ]; do
   [ -e STOP ] && { rm -f STOP; say "stopped by STOP"; break; }
   if owner_edits; then
-    merge_lanes; prune_claims; triage || break; supervise; push
+    merge_lanes; prune_claims; triage || break; supervise; judge || break; push
     ms=$(milestone)
     [ -n "$ms" ] || { say "no current milestone in docs/STATUS.md: nothing to do"; break; }
     [ -f "docs/reviews/$ms-gate.md" ] && { notify "$ms does not pass its review: docs/reviews/$ms-gate.md (delete it to go on)"; break; }
@@ -266,7 +260,7 @@ while [ "$MAX" -eq 0 ] || [ "$n" -lt "$MAX" ]; do
       idle_said=""; plan_or_review "$ms" || break; continue
     fi
   fi
-  busy=""; for l in $(gpt_lanes); do lane_running "$l" && busy="$busy $l"; done
+  busy=""; for l in $(wt_lanes); do lane_running "$l" && busy="$busy $l"; done
   if [ -n "$busy" ]; then why="waiting for lane$busy"
   elif lane_off claude; then why="Claude workers are paused (tools/lanes.sh start claude)"
   elif t=$(ANY=1 ready_task claude); then why="$t is ready but no active lane may take it (lane, needs, tools/lanes.conf)"
@@ -275,5 +269,5 @@ while [ "$MAX" -eq 0 ] || [ "$n" -lt "$MAX" ]; do
   [ "${EXIT_WHEN_IDLE:-0}" = 1 ] && [ -z "$busy" ] && break
   nap "$IDLE"
 done
-for l in $(gpt_lanes); do lane_running "$l" && { touch "$STATE/stop-all"; say "lane $l finishes its task and exits; the next start merges it (tools/lanes.sh kill = now)"; }; done
+for l in $(wt_lanes); do lane_running "$l" && { touch "$STATE/stop-all"; say "lane $l finishes its task and exits; the next start merges it (tools/lanes.sh kill = now)"; }; done
 say "end. todo $(count_tasks todo), blocked $(count_tasks blocked), done $(count_tasks done)"

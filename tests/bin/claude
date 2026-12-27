@@ -3,10 +3,10 @@
 [ "${1:-}" = auth ] && { echo '{"loggedIn": true}'; exit 0; }
 p=""; m=""; while [ $# -gt 0 ]; do case $1 in -p) p=$2; shift;; --model) m=$2; shift;; esac; shift; done
 p=${p/#\/\//\/}; echo "$m | ${p%%$'\n'*}" >> "$STUBLOG"
-out() { echo "{\"type\":\"result\",\"is_error\":${2:-false},\"num_turns\":5,\"session_id\":\"abc-1\",\"result\":\"$1\",\"usage\":{\"input_tokens\":1000,\"cache_creation_input_tokens\":2000,\"cache_read_input_tokens\":30000,\"output_tokens\":4000},\"permission_denials\":[]}"; }
+out() { echo "{\"type\":\"result\",\"is_error\":${2:-false},\"num_turns\":5,\"session_id\":\"abc-1\",\"result\":\"$1\",\"total_cost_usd\":0.5,\"modelUsage\":{\"big\":{\"inputTokens\":1000,\"outputTokens\":4000,\"cacheReadInputTokens\":30000,\"cacheCreationInputTokens\":2000},\"small\":{\"inputTokens\":100,\"outputTokens\":200,\"cacheReadInputTokens\":300,\"cacheCreationInputTokens\":400}},\"usage\":{\"input_tokens\":1000,\"cache_creation_input_tokens\":2000,\"cache_read_input_tokens\":30000,\"output_tokens\":4000},\"permission_denials\":[]}"; }
 fin() { git mv "tasks/todo/$1" tasks/done/; echo "- ${1%%-a*} 2026-01-01: x" >> docs/STATUS.md; git add -A; git commit -qm "$1 done"; }
 case $p in
-/next-task*) f=${p#/next-task }; id=$(echo $f | grep -oE '^M[0-9]+-[0-9]+'); c=$STUBDIR/$id; k=$(( $(cat $c 2>/dev/null || echo 0)+1 )); echo $k > $c
+/next-task*) f=${p#/next-task }; id=$(echo $f | grep -oE '^M[0-9]+-[0-9]+[a-z]?'); c=$STUBDIR/$id; k=$(( $(cat $c 2>/dev/null || echo 0)+1 )); echo $k > $c
   w=$(sed -n 's/^STUB: //p' "tasks/todo/$f" | cut -d' ' -f$k); mkdir -p src
   case ${w:-ok} in
    ok) echo ok > src/$id; rm -f src/bad; fin $f; out done;;
@@ -22,6 +22,7 @@ case $p in
   git add -A; git commit -qm triage; out ok;;
 /plan*) k=$(( $(cat $STUBDIR/plan 2>/dev/null || echo 0)+1 )); echo $k > $STUBDIR/plan
   if [ $k = 1 ]; then printf -- '---\nid: M1-090\ntitle: planned\nsize: S\ndepends: []\nscope: [src/z]\n---\n' > tasks/todo/M1-090-a.md; else sed -i 's/^## Planning/## Planning\n- M1 fully planned 2026-01-01/' docs/STATUS.md; fi; out ok;;
+/judge-stories*) for s in ${p#/judge-stories }; do echo $s >> tasks/stories/JUDGED; done; git add -A; git commit -qm judged; out ok;;
 /milestone*) printf '# First\nx\n' > docs/reviews/M1.md; sed -i 's/\*\*M1\*\*/**M2**/' docs/STATUS.md; out ok;;
-*) for f in $(git diff --name-only --diff-filter=U); do sed -i '/^<<<<<<<\|^=======\|^>>>>>>>/d' $f; done; out merged;;
+*) for f in $(git diff --name-only --diff-filter=U); do sed -i '/^<<<<<<<\|^=======\|^>>>>>>>/d' $f; done; out "all kept. ${STUB_MERGE:-MERGE-RESOLVED}";;
 esac

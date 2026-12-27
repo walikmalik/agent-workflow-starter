@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Control and status of the loop. Usage: tools/lanes.sh <command>
 #   status                 lanes, tasks in hand, next tasks, progress of the milestone
-#   start <lane>|all       switch a lane on (a running loop starts GPT lanes by itself)
+#   start <lane>|all       switch a lane on (a running loop starts the worktree lanes by itself)
 #   stop <lane>|all        finish the current task, then stop; a single lane stays off until `start`
 #   kill                   stop everything now; work is kept as WIP commits
-#   detach <lane>          give up a GPT lane: hand its unfinished task back, remove its worktree
-#   report [days=7]        runs, results, minutes and tokens per lane, size and model
+#   detach <lane>          give up a lane with a worktree: hand its unfinished task back, remove its worktree
+#   report [days=7]        runs, results, minutes, tokens and list-price cost per lane, size and model
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 . tools/lib.sh
@@ -39,11 +39,11 @@ stop)
   echo "requested: stops after the current task" ;;
 kill)
   touch "$STATE/stop-all"
-  for l in claude $(gpt_lanes); do lane_running "$l" && { p=$(cat "$STATE/$l.pid"); kill "$p" 2>/dev/null; echo "stopping $l ($p)"; }; done
-  for i in $(seq 20); do r=""; for l in claude $(gpt_lanes); do lane_running "$l" && r="$r $l"; done; [ -n "$r" ] || break; sleep 1; done
+  for l in claude $(wt_lanes); do lane_running "$l" && { p=$(cat "$STATE/$l.pid"); kill "$p" 2>/dev/null; echo "stopping $l ($p)"; }; done
+  for i in $(seq 20); do r=""; for l in claude $(wt_lanes); do lane_running "$l" && r="$r $l"; done; [ -n "$r" ] || break; sleep 1; done
   [ -z "$r" ] && echo "stopped" || { for l in $r; do kill_tree "$(cat "$STATE/$l.pid")"; done; echo "forced:$r"; } ;;
 detach)
-  need_lane; [ "$(lane_engine "$lane")" = gpt ] || { echo "only for gpt lanes"; exit 2; }
+  need_lane; [ "$lane" != claude ] || { echo "the lane 'claude' works in this checkout: nothing to detach"; exit 2; }
   lane_running "$lane" && { echo "$lane is running: tools/lanes.sh stop $lane, wait for its end"; exit 1; }
   touch "$MAIN/STOP_$(upper "$lane")"
   for c in "$STATE"/claims/*; do   # tasks finished but not merged yet keep their claim
@@ -56,9 +56,9 @@ detach)
 report)
   f=$MAIN/logs/tasks.tsv; [ -r "$f" ] || { echo "no runs yet"; exit 0; }
   days=${2:-7}; since=$(date -d "-$days days" +%F 2>/dev/null || date -v "-${days}d" +%F)
-  echo "since $since (tok_in includes cached input, which is much cheaper; Codex reports one total)"
-  awk -F'\t' -v s="$since" 'NR > 1 && $1 >= s { k = $2 "\t" $4 "\t" $5; n[k]++; if ($7 == "done" || $7 == "ran") d[k]++; m[k] += $8; i[k] += $10; o[k] += $11 }
-    END { printf "%-8s %-5s %-10s %5s %6s %7s %9s %9s\n", "LANE", "SIZE", "MODEL", "runs", "done", "min", "tok_in", "tok_out"
-          for (k in n) { split(k, x, "\t"); printf "%-8s %-5s %-10s %5d %6d %7d %8dk %8dk\n", x[1], x[2], x[3], n[k], d[k], m[k], i[k] / 1000, o[k] / 1000 } }' "$f" ;;
+  echo "since $since (tok_in includes cached input, which is much cheaper; Codex reports one total and no cost; details: node tools/meter.mjs show)"
+  awk -F'\t' -v s="$since" 'NR > 1 && $1 >= s { k = $2 "\t" $4 "\t" $5; n[k]++; if ($7 == "done" || $7 == "ran") d[k]++; m[k] += $8; i[k] += $10; o[k] += $11; u[k] += $12 }
+    END { printf "%-8s %-5s %-10s %5s %6s %7s %9s %9s %8s\n", "LANE", "SIZE", "MODEL", "runs", "done", "min", "tok_in", "tok_out", "usd"
+          for (k in n) { split(k, x, "\t"); printf "%-8s %-5s %-10s %5d %6d %7d %8dk %8dk %8.2f\n", x[1], x[2], x[3], n[k], d[k], m[k], i[k] / 1000, o[k] / 1000, u[k] } }' "$f" ;;
 *) sed -n '2,8p' "$0"; exit 2 ;;
 esac

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests of the workflow scripts: every scenario in parallel, each in its own temporary repository, with
-# stub `claude` and `codex` (tests/bin). Needs bash, git and GNU sed. Usage: tests/run.sh [scenario ...]
+# stub `claude` and `codex` (tests/bin). Needs bash, git and GNU sed. Usage: [LIMIT=150] tests/run.sh [scenario ...]
 set -uo pipefail
 export ROOT; ROOT=$(cd "$(dirname "$0")/.." && pwd); tmp=$(mktemp -d); rc=0; pids=""
 [ $# -gt 0 ] || set -- $(cd "$ROOT/tests/scenarios" && ls | sed 's/\.sh$//')

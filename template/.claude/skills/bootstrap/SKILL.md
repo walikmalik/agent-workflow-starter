@@ -24,6 +24,7 @@ Stack (existing one stays unless the owner wants otherwise), modules with one re
 ## 4. Configuration
 Use `presets.md` next to this file for the stack.
 - `tools/project.conf`: fill the commands, run each once, show the result. A project without tests yet gets one trivial real test first: the gate must be able to be green and red.
+- `USER_TEST_CMD`: how one scenario script is played against the real product (Playwright, a CLI transcript, an API client …): `$1` script, `$2` directory for the evidence, one line per failed step, exit code. Nothing suitable yet: leave it empty and make it one of the first tasks.
 - `.claude/settings.json`: add the stack's commands to `allow` as narrow prefixes, set `Edit`/`Write` paths to the real source directories, and add `ask` for the dependency manifest. Never add push, deploy, publish, package-install or a general shell/interpreter (`bash *`, `python *`, `node *`) to `allow` without telling the owner what it opens.
 - `.github/workflows/ci.yml`: the toolchain step. No GitHub -> delete the file.
 - `.gitignore`: the stack's build output.

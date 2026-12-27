@@ -12,7 +12,8 @@ description: Pick and complete the next ready task from tasks/todo end-to-end (i
 5. Reviews, only where they apply:
    - domain data or a business rule/formula -> `domain-reviewer`; fix every finding or justify it in the task file;
    - visual change -> make the screenshot(s) and give their paths + acceptance lines to `visual-reviewer`; do not open the images yourself. Fix BLOCKERs, list the rest under Progress;
-   - `type: user-test` -> write or extend the script from the scenario, run it, then `user-tester` with the story file. A BLOCKER = the story is not done: fix it, or write one fix task per BLOCKER into `tasks/todo/` and block this task on them.
+   - `type: user-test` -> write or extend the script from the scenario until all of it passes: `tools/user-test.sh <story>`. It prints every failed step; fix all of them before the next run (later ones may follow from the first). Evidence at every scenario step (capture or output), so that a judge can see it. A step the user cannot reach is yours to fix. Do not call `user-tester`: the loop has finished stories judged in batches and writes fix tasks for what it finds. No script possible (`by hand`): then do call it.
+   User scenarios after the session: the gate plays the ones your work can have broken and sends you back only the failed steps. Do not play them just to confirm finished work. A FAIL is yours, whatever the task was about; never weaken a script to make it pass.
 6. Update the module's `API.md` if its public surface changed.
 7. Finish, each a separate call: tick the items; `git mv` the task to `tasks/done/`; append `- <id> <YYYY-MM-DD>: <one line>` under `## Done` in `docs/STATUS.md`; add the entry on top of `docs/JOURNAL.md` (plain words, only what a test or capture showed); `git add -A`; `git commit -m "<id>: <summary>"`.
 8. Reply with one line: `<id> done` or `<id> blocked: <reason>`. One task per session: do not start another.

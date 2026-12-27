@@ -11,4 +11,4 @@
 
 Permission entries: `"Bash(npm test)"` for the bare command and `"Bash(npm test *)"` with arguments; both are needed.
 The table escapes `|` as `\|`: write a plain `|` in `project.conf`.
-Worktree of the GPT lane: tools that keep dependencies in the project directory (node_modules, .venv) need `LANE_SETUP_CMD`, e.g. `npm ci`.
+Worktree lanes (gpt, claude2, …): tools that keep dependencies in the project directory (node_modules, .venv) need `LANE_SETUP_CMD`, e.g. `npm ci`. Large build output (Rust `target/`): `LANE_CLEAN_CMD='cargo clean -q'`.

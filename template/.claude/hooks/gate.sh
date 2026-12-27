@@ -16,6 +16,7 @@ state=$({ git rev-parse -q --verify HEAD; git diff HEAD
   git ls-files --others --exclude-standard | while IFS= read -r f; do git hash-object "$f"; done; } 2>/dev/null | git hash-object --stdin)
 [ "$(cat "$green" 2>/dev/null)" = "$state" ] && exit 0
 
+export SKIP_USER_TESTS=1   # too slow for every stop; tools/gate.sh by hand and the loop play them
 if command -v timeout >/dev/null; then out=$(timeout 560 bash tools/gate.sh HEAD 2>&1); rc=$?
 else out=$(bash tools/gate.sh HEAD 2>&1); rc=$?; fi
 if [ "$rc" -ne 0 ]; then
